@@ -38,6 +38,7 @@ setup(
         "diagrams>=0.23.0",
         "graphviz>=0.20.0",
         "gradio>=4.0.0",
+        "huggingface-hub>=0.19.3,<1.0",
         "python-dotenv>=1.0.0",
     ],
 
