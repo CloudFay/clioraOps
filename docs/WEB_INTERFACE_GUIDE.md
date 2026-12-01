@@ -14,7 +14,7 @@ The Gradio-powered web interface allows you to interact with ClioraOps through a
 - **Demonstrations**: Show ClioraOps to teams without requiring terminal knowledge
 - **Accessibility**: Enable users who prefer graphical interfaces
 - **Testing**: Validate responses in a controlled web environment
-- **Sharing**: Host on a server for team access
+- **Sharing**: Optionally create a public Gradio URL; this is disabled by default
 
 ---
 
@@ -32,16 +32,10 @@ pip install -e .
 python clioraOps_cli/web_interface.py
 ```
 
-Expected output:
-```
-Running on local URL:  http://0.0.0.0:7860
-```
+The interface listens on `127.0.0.1:7860` by default. Open:
 
-### 2. Access the Interface
-
-Open your browser:
-```
-http://localhost:7860
+```text
+http://127.0.0.1:7860
 ```
 
 ---
@@ -90,42 +84,52 @@ python clioraOps_cli/web_interface.py
 
 ```bash
 python clioraOps_cli/web_interface.py
-# Accessible at http://localhost:7860 (local only)
+# Accessible at http://127.0.0.1:7860 from this machine
 ```
 
-### Remote Server (Single User)
+### Remote Development Access
+
+The current interface always binds to `127.0.0.1`; it does not support a
+`--server_name` command-line option or direct connections from other machines.
+For temporary access to an instance running on a remote host, start the app
+there:
 
 ```bash
-python clioraOps_cli/web_interface.py --server_name 0.0.0.0
-# Accessible at http://<server-ip>:7860
+python clioraOps_cli/web_interface.py
 ```
 
-### Docker Deployment
+Then, from your local machine, create an SSH tunnel (replace `user@server`):
 
-Add to your `docker-compose.yml`:
-
-```yaml
-services:
-  clioraops-web:
-    build: .
-    ports:
-      - "7860:7860"
-    environment:
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-    command: python clioraOps_cli/web_interface.py
-```
-
-Start:
 ```bash
-docker-compose up clioraops-web
+ssh -N -L 7860:127.0.0.1:7860 user@server
 ```
 
-### Public Sharing (Temporary)
+Open `http://127.0.0.1:7860` locally while the tunnel is running. This does not
+change the app's bind address.
+
+### Public Gradio Sharing (Not for Production)
 
 ```python
-# In web_interface.py, modify launch call:
-web.launch(share=True)  # Creates public URL
+# Explicitly creates a public Gradio sharing URL:
+web.launch(share=True)
 ```
+
+The app's default is `share=False`. Setting `share=True` creates a separate
+public tunnel; binding the local server to `127.0.0.1` does **not** make that
+tunnel private. Treat the generated URL as public. The interface has no
+built-in authentication, so do not enable sharing for sensitive data or
+production use.
+
+### Production Deployment
+
+The interface is experimental and has no built-in authentication. Do not expose
+it directly to a network or rely on localhost binding as authentication. For a
+production deployment, place it behind an authenticated HTTPS reverse proxy or
+another access gateway, restrict network access, and configure the proxy for
+Gradio's HTTP/WebSocket traffic. The proxy should connect to
+`http://127.0.0.1:7860`; do not enable `share=True`.
+Standard Docker port publishing is not supported by this configuration because
+the app listens on loopback inside the container.
 
 ---
 
@@ -188,24 +192,33 @@ pip install -e .  # Includes gradio>=4.0.0
 
 ## Security Considerations
 
-### For Local Use
-✅ Safe to use on localhost
+### Local Development
 
-### For Remote/Team Deployment
-⚠️ **Important**: 
-- Never expose without authentication
-- Don't share public URLs in production
-- Keep API keys in environment variables only
-- Consider adding:
-  - Reverse proxy with auth (nginx, Caddy)
-  - Rate limiting
-  - HTTPS/SSL
+The default bind address is loopback (`127.0.0.1`) and public sharing is
+disabled. This limits direct network access to the local machine; it does not
+authenticate users or protect against other users or processes on that machine.
 
-Example with reverse proxy (nginx):
+### Public Sharing
+
+Enabling `share=True` creates a public Gradio tunnel independently of the
+loopback bind address. Anyone who can reach the sharing URL may be able to use
+the interface. The application does not add authentication to that URL.
+
+### Remote or Production Deployment
+
+Use an SSH tunnel for temporary individual access. For a team or production
+deployment, use an authenticated HTTPS reverse proxy or access gateway, apply
+network restrictions and rate limits, and keep API keys in environment
+variables. The proxy must be configured for Gradio's HTTP/WebSocket traffic.
+Localhost binding alone is not authentication.
+
+For example, an nginx reverse proxy can terminate TLS and require HTTP Basic
+authentication before forwarding requests to the loopback-bound app. Configure
+valid certificate paths and provision the password file securely:
 
 ```nginx
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
     server_name your-domain.com;
 
     ssl_certificate /path/to/cert;
@@ -214,10 +227,14 @@ server {
     location / {
         auth_basic "ClioraOps";
         auth_basic_user_file /etc/nginx/.htpasswd;
-        
+
         proxy_pass http://127.0.0.1:7860;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
@@ -241,7 +258,7 @@ Edit `web_interface.py` to customize:
 def launch(self, share=False):
     interface = self.create_interface()
     interface.launch(
-        server_name="0.0.0.0",
+        server_name="127.0.0.1",
         server_port=7861,  # Change here
         share=share
     )
@@ -250,10 +267,8 @@ def launch(self, share=False):
 with gr.Blocks(theme=gr.themes.Soft()) as interface:
     # ... rest of interface
 
-# Enable authentication
-interface.launch(
-    auth=[("user", "password")],  # Simple auth
-)
+# WebInterface.launch does not expose an authentication option.
+# Configure authentication at a trusted reverse proxy or access gateway.
 ```
 
 ---
@@ -267,7 +282,7 @@ interface.launch(
 | **Multi-user** | No | Limited (single thread) |
 | **Scripting** | ✅ Yes | ❌ No |
 | **Mobile Access** | ❌ No | ✅ Yes |
-| **Remote Access** | ❌ SSH required | ✅ HTTP/S |
+| **Remote Access** | SSH required | SSH tunnel or authenticated reverse proxy |
 
 ---
 
